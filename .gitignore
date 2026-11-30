@@ -1,0 +1,5 @@
+/bazel-*
+/.tools/
+/site/
+/web/dist/
+MODULE.bazel.lock

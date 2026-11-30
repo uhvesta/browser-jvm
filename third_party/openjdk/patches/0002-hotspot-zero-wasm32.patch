@@ -1,0 +1,250 @@
+diff --git a/src/hotspot/cpu/zero/zeroInterpreter_zero.cpp b/src/hotspot/cpu/zero/zeroInterpreter_zero.cpp
+index 1b20761f6..64a64e90c 100644
+--- a/src/hotspot/cpu/zero/zeroInterpreter_zero.cpp
++++ b/src/hotspot/cpu/zero/zeroInterpreter_zero.cpp
+@@ -363,7 +363,9 @@ int ZeroInterpreter::native_entry(Method* method, intptr_t UNUSED, TRAPS) {
+   assert(function != nullptr, "should be set if signature handler is");
+ 
+   // Build the argument list
+-  stack->overflow_check(handler->argument_count() * 2, THREAD);
++  // Each argument takes a pointer and at most one more word; on 32-bit an
++  // 8-byte argument may take three more (an aligned copy, below).
++  stack->overflow_check(handler->argument_count() * NOT_LP64(5) LP64_ONLY(2), THREAD);
+   if (HAS_PENDING_EXCEPTION)
+     goto unlock_unwind_and_return;
+ 
+@@ -404,7 +406,15 @@ int ZeroInterpreter::native_entry(Method* method, intptr_t UNUSED, TRAPS) {
+       }
+       else if (type->size == 8) {
+         src--;
++#ifdef _LP64
+         *(dst++) = src--;
++#else
++        // Java stack slots are only word aligned, but jlong and jdouble need
++        // 8-byte alignment to be read through a pointer, as libffi does.
++        intptr_t* copy = (intptr_t*) align_up(stack->alloc(3 * wordSize), BytesPerLong);
++        memcpy(copy, src--, BytesPerLong);
++        *(dst++) = copy;
++#endif
+       }
+       else {
+         ShouldNotReachHere();
+@@ -419,7 +429,7 @@ int ZeroInterpreter::native_entry(Method* method, intptr_t UNUSED, TRAPS) {
+   ThreadStateTransition::transition_from_java(thread, _thread_in_native);
+ 
+   // Make the call
+-  intptr_t result[4 - LogBytesPerWord];
++  alignas(BytesPerLong) intptr_t result[4 - LogBytesPerWord];
+   ffi_call(handler->cif(), (void (*)()) function, result, arguments);
+ 
+   // Change the thread state back to _thread_in_Java and ensure it
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index ad1f384fa..3ca0f1ff1 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -91,7 +91,9 @@
+ # include <fenv.h>
+ # include <inttypes.h>
+ # include <link.h>
++#ifndef __EMSCRIPTEN__
+ # include <linux/elf-em.h>
++#endif
+ # include <poll.h>
+ # include <pthread.h>
+ # include <pwd.h>
+@@ -102,10 +104,14 @@
+ # include <sys/ioctl.h>
+ # include <sys/ipc.h>
+ # include <sys/mman.h>
++#ifndef __EMSCRIPTEN__
+ # include <sys/prctl.h>
++#endif
+ # include <sys/resource.h>
+ # include <sys/select.h>
++#ifndef __EMSCRIPTEN__
+ # include <sys/sendfile.h>
++#endif
+ # include <sys/socket.h>
+ # include <sys/stat.h>
+ # include <sys/sysinfo.h>
+@@ -534,7 +540,7 @@ bool os::Linux::get_tick_information(CPUPerfTicks* pticks, int which_logical_cpu
+   return true;
+ }
+ 
+-#ifndef SYS_gettid
++#if !defined(SYS_gettid) && !defined(__EMSCRIPTEN__)
+ // i386: 224, amd64: 186
+   #if defined(__i386__)
+     #define SYS_gettid 224
+@@ -550,9 +556,13 @@ bool os::Linux::get_tick_information(CPUPerfTicks* pticks, int which_logical_cpu
+ // Returns the kernel thread id of the currently running thread. Kernel
+ // thread id is used to access /proc.
+ pid_t os::Linux::gettid() {
++#ifdef __EMSCRIPTEN__
++  return ::gettid();
++#else
+   long rslt = syscall(SYS_gettid);
+   assert(rslt != -1, "must be."); // old linuxthreads implementation?
+   return (pid_t)rslt;
++#endif
+ }
+ 
+ // Returns the amount of swap currently configured, in bytes.
+@@ -1144,7 +1154,7 @@ bool os::create_thread(Thread* thread, ThreadType thr_type,
+       // Print current timer slack if override is enabled and timer slack value is available.
+       // Avoid calling prctl otherwise for extra safety.
+       if (TimerSlack >= 0) {
+-        int slack = prctl(PR_GET_TIMERSLACK);
++        int slack = EMSCRIPTEN_ONLY(-1) NOT_EMSCRIPTEN(prctl(PR_GET_TIMERSLACK));
+         if (slack >= 0) {
+           log_info(os, thread)("Thread \"%s\" (pthread id: %zu) timer slack: %dns",
+                                thread->name(), (uintx) tid, slack);
+@@ -1720,6 +1730,9 @@ void * os::dll_load(const char *filename, char *ebuf, int ebuflen) {
+     return nullptr;
+   }
+ 
++#ifdef __EMSCRIPTEN__
++  return nullptr; // no ELF diagnostics for wasm
++#else
+   Elf32_Ehdr elf_head;
+   size_t prefix_len = strlen(ebuf);
+   ssize_t diag_msg_max_length = ebuflen - prefix_len;
+@@ -1908,6 +1921,7 @@ void * os::dll_load(const char *filename, char *ebuf, int ebuflen) {
+   }
+ 
+   return nullptr;
++#endif // __EMSCRIPTEN__
+ }
+ 
+ void * os::Linux::dlopen_helper(const char *filename, char *ebuf, int ebuflen) {
+@@ -4482,7 +4496,12 @@ jlong os::Linux::thread_cpu_time(clockid_t clockid) {
+ // the number of bytes written to out_fd is returned if transfer was successful
+ // otherwise, returns -1 that implies an error
+ jlong os::Linux::sendfile(int out_fd, int in_fd, jlong* offset, jlong count) {
++#ifdef __EMSCRIPTEN__
++  errno = ENOSYS;
++  return -1;
++#else
+   return ::sendfile(out_fd, in_fd, (off_t*)offset, (size_t)count);
++#endif
+ }
+ 
+ // Determine if the vmid is the parent pid for a child in a PID namespace.
+@@ -4789,7 +4808,7 @@ jint os::init_2(void) {
+   // thread will establish the setting for child threads, which would be
+   // most threads in JDK/JVM.
+   if (TimerSlack >= 0) {
+-    if (prctl(PR_SET_TIMERSLACK, TimerSlack) < 0) {
++    if (EMSCRIPTEN_ONLY(true) NOT_EMSCRIPTEN(prctl(PR_SET_TIMERSLACK, TimerSlack) < 0)) {
+       vm_exit_during_initialization("Setting timer slack failed: %s", os::strerror(errno));
+     }
+   }
+@@ -5003,8 +5022,10 @@ void os::set_native_thread_name(const char *name) {
+   // since this is the only way to make ASAN aware of our thread names. Even
+   // though ASAN intercepts both prctl and pthread_setname_np, it only processes
+   // the thread name given to the former.
++#ifndef __EMSCRIPTEN__
+   int rc = prctl(PR_SET_NAME, buf);
+   assert(rc == 0, "prctl(PR_SET_NAME) failed");
++#endif
+ }
+ 
+ ////////////////////////////////////////////////////////////////////////////////
+diff --git a/src/hotspot/os/linux/systemMemoryBarrier_linux.cpp b/src/hotspot/os/linux/systemMemoryBarrier_linux.cpp
+index 766bb70a9..86826e1e0 100644
+--- a/src/hotspot/os/linux/systemMemoryBarrier_linux.cpp
++++ b/src/hotspot/os/linux/systemMemoryBarrier_linux.cpp
+@@ -22,6 +22,7 @@
+  *
+  */
+ 
++#ifndef __EMSCRIPTEN__ // no futex/membarrier syscalls in wasm
+ #include "logging/log.hpp"
+ #include "os_linux.hpp"
+ #include "utilities/debug.hpp"
+@@ -94,3 +95,5 @@ void LinuxSystemMemoryBarrier::emit() {
+   long s = membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED, 0, 0);
+   guarantee_with_errno(s >= 0, "MEMBARRIER_CMD_PRIVATE_EXPEDITED failed");
+ }
++
++#endif // !__EMSCRIPTEN__
+diff --git a/src/hotspot/os/linux/waitBarrier_linux.cpp b/src/hotspot/os/linux/waitBarrier_linux.cpp
+index 0d5722f07..95874a10a 100644
+--- a/src/hotspot/os/linux/waitBarrier_linux.cpp
++++ b/src/hotspot/os/linux/waitBarrier_linux.cpp
+@@ -22,6 +22,7 @@
+  *
+  */
+ 
++#ifndef __EMSCRIPTEN__ // no futex/membarrier syscalls in wasm
+ #include "runtime/orderAccess.hpp"
+ #include "runtime/os.hpp"
+ #include "utilities/debug.hpp"
+@@ -77,3 +78,5 @@ void LinuxWaitBarrier::wait(int barrier_tag) {
+     // Error EAGAIN: we are already disarmed and so will pass the check.
+   } while (barrier_tag == _futex_barrier);
+ }
++
++#endif // !__EMSCRIPTEN__
+diff --git a/src/hotspot/share/utilities/compilerWarnings.hpp b/src/hotspot/share/utilities/compilerWarnings.hpp
+index 3a2a94164..7aa739884 100644
+--- a/src/hotspot/share/utilities/compilerWarnings.hpp
++++ b/src/hotspot/share/utilities/compilerWarnings.hpp
+@@ -128,7 +128,12 @@
+ 
+ // Both Linux and AIX C libraries declare functions noexcept.
+ // Neither BSD nor Windows C libraries declare functions noexcept.
++// Emscripten's musl headers, like Windows and BSD, carry no exception specs.
++#ifdef __EMSCRIPTEN__
++#define FORBIDDEN_FUNCTION_COND_NOEXCEPT_noexcept
++#else
+ #define FORBIDDEN_FUNCTION_COND_NOEXCEPT_noexcept NOT_WINDOWS(NOT_BSD(noexcept))
++#endif
+ #define FORBIDDEN_FUNCTION_COND_NOEXCEPT_
+ 
+ #ifndef FORBIDDEN_FUNCTION_IMPORT_SPEC
+diff --git a/src/hotspot/share/utilities/macros.hpp b/src/hotspot/share/utilities/macros.hpp
+index 09b67a131..7420eee14 100644
+--- a/src/hotspot/share/utilities/macros.hpp
++++ b/src/hotspot/share/utilities/macros.hpp
+@@ -405,6 +405,14 @@
+ #define NOT_BSD(code) code
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++#define EMSCRIPTEN_ONLY(code) code
++#define NOT_EMSCRIPTEN(code)
++#else
++#define EMSCRIPTEN_ONLY(code)
++#define NOT_EMSCRIPTEN(code) code
++#endif
++
+ #ifdef _WIN64
+ #define WIN64_ONLY(code) code
+ #define NOT_WIN64(code)
+diff --git a/src/hotspot/share/utilities/systemMemoryBarrier.hpp b/src/hotspot/share/utilities/systemMemoryBarrier.hpp
+index 5a70340f6..17e378011 100644
+--- a/src/hotspot/share/utilities/systemMemoryBarrier.hpp
++++ b/src/hotspot/share/utilities/systemMemoryBarrier.hpp
+@@ -30,7 +30,7 @@
+ #include "runtime/globals_extension.hpp"
+ #include "utilities/globalDefinitions.hpp"
+ 
+-#if defined(LINUX)
++#if defined(LINUX) && !defined(__EMSCRIPTEN__)
+ #include "systemMemoryBarrier_linux.hpp"
+ typedef LinuxSystemMemoryBarrier SystemMemoryBarrierDefault;
+ #elif defined(_WINDOWS)
+diff --git a/src/hotspot/share/utilities/waitBarrier.hpp b/src/hotspot/share/utilities/waitBarrier.hpp
+index 60164e62e..171a14c47 100644
+--- a/src/hotspot/share/utilities/waitBarrier.hpp
++++ b/src/hotspot/share/utilities/waitBarrier.hpp
+@@ -31,7 +31,7 @@
+ #include "utilities/globalDefinitions.hpp"
+ #include "utilities/waitBarrier_generic.hpp"
+ 
+-#if defined(LINUX)
++#if defined(LINUX) && !defined(__EMSCRIPTEN__)
+ #include "waitBarrier_linux.hpp"
+ typedef LinuxWaitBarrier WaitBarrierDefault;
+ #else

@@ -1,0 +1,246 @@
+diff --git a/make/CompileDemos.gmk b/make/CompileDemos.gmk
+index 503edf18e..ba99a6977 100644
+--- a/make/CompileDemos.gmk
++++ b/make/CompileDemos.gmk
+@@ -155,6 +155,9 @@ define SetupBuildDemoBody
+   TARGETS += $$($1)
+ endef
+ 
++# The jfc demos need java.desktop, which the wasm port does not build.
++ifneq ($(OPENJDK_TARGET_OS_ENV), linux.emscripten)
++
+ CODEPOINT_SERVICE := java.awt.im.spi.InputMethodDescriptor
+ CODEPOINT_METAINF_SERVICE_FILE := \
+     $(SUPPORT_OUTPUTDIR)/demos/classes/jfc/CodePointIM/META-INF/services/$(CODEPOINT_SERVICE)
+@@ -227,6 +230,8 @@ $(eval $(call SetupBuildDemo, TransparentRuler, \
+     MAIN_CLASS := transparentruler.Ruler, \
+ ))
+ 
++endif # !linux.emscripten
++
+ ################################################################################
+ # Copy html and README files.
+ 
+diff --git a/make/StaticLibs.gmk b/make/StaticLibs.gmk
+index ca7459093..41ab84ade 100644
+--- a/make/StaticLibs.gmk
++++ b/make/StaticLibs.gmk
+@@ -100,6 +100,25 @@ EXTERNAL_LIBS := $(strip $(shell $(CAT) $(LIB_FLAGS_FILES) | \
+ 
+ ifeq ($(call isTargetOs, macosx), true)
+   STATIC_LIBS := $(addprefix -force_load$(SPACE), $(STATIC_LIB_FILES))
++else ifeq ($(OPENJDK_TARGET_OS_ENV), linux.emscripten)
++  # wasm has no dynamic symbol table: JNI lookups by name go through a
++  # generated dlsym table over every static library. JVM_PORT_DIR holds the
++  # generator and the shims for Linux calls Emscripten lacks.
++  STATIC_DLFCN_SRC := $(STATIC_LAUNCHER_OUTPUT_DIR)/emscripten/static_dlfcn.c
++  STATIC_SHIM_OBJS := $(patsubst $(JVM_PORT_DIR)/shim/%.c, \
++      $(STATIC_LAUNCHER_OUTPUT_DIR)/emscripten/shim/%.o, \
++      $(wildcard $(JVM_PORT_DIR)/shim/*.c))
++  STATIC_PORT_OBJS := $(STATIC_LAUNCHER_OUTPUT_DIR)/emscripten/static_dlfcn.o $(STATIC_SHIM_OBJS)
++  $(STATIC_DLFCN_SRC): $(STATIC_LIB_FILES) $(STATIC_SHIM_OBJS) $(JVM_PORT_DIR)/gen_dlfcn.py
++	$(call MakeDir, $(@D))
++	$(EMSDK_PYTHON) $(JVM_PORT_DIR)/gen_dlfcn.py $@ $(STATIC_LIB_FILES) $(STATIC_SHIM_OBJS)
++  $(STATIC_LAUNCHER_OUTPUT_DIR)/emscripten/static_dlfcn.o: $(STATIC_DLFCN_SRC)
++	$(CC) $(SYSROOT_CFLAGS) -pthread -O2 -c -o $@ $<
++  $(STATIC_LAUNCHER_OUTPUT_DIR)/emscripten/shim/%.o: $(JVM_PORT_DIR)/shim/%.c
++	$(call MakeDir, $(@D))
++	$(CC) $(SYSROOT_CFLAGS) -pthread -O2 -isystem $(JVM_PORT_DIR)/include -c -o $@ $<
++  STATIC_LIBS := -Wl,--whole-archive $(STATIC_LIB_FILES) -Wl,--no-whole-archive \
++      $(STATIC_PORT_OBJS) $(JVM_PORT_LDFLAGS)
+ else ifeq ($(call isTargetOs, linux), true)
+   STATIC_LIBS := -Wl,--export-dynamic -Wl,--whole-archive $(STATIC_LIB_FILES) -Wl,--no-whole-archive
+ else ifeq ($(call isTargetOs, windows), true)
+@@ -142,7 +161,7 @@ $(eval $(call SetupBuildLauncher, java, \
+     OBJECT_DIR := $(STATIC_LAUNCHER_OUTPUT_DIR), \
+ ))
+ 
+-$(java): $(STATIC_LIB_FILES)
++$(java): $(STATIC_LIB_FILES) $(STATIC_PORT_OBJS)
+ ifeq ($(call isTargetOs, aix), true)
+   $(java): $(STATIC_LIB_EXPORT_FILES)
+ endif
+@@ -240,7 +259,8 @@ TARGETS += $(copy-from-jdk-image)
+ $(copy-from-jdk-image): | static-jdk-info
+ 
+ $(eval $(call SetupCopyFiles, copy-static-launchers, \
+-    FILES := $(JAVA_LAUNCHER) $(RELAUNCHERS), \
++    FILES := $(JAVA_LAUNCHER) $(RELAUNCHERS) \
++        $(if $(filter linux.emscripten, $(OPENJDK_TARGET_OS_ENV)), $(JAVA_LAUNCHER).wasm), \
+     DEST := $(STATIC_JDK_IMAGE_DIR)/bin, \
+ ))
+ 
+diff --git a/make/autoconf/basic.m4 b/make/autoconf/basic.m4
+index bb6908d91..675cbfde3 100644
+--- a/make/autoconf/basic.m4
++++ b/make/autoconf/basic.m4
+@@ -378,7 +378,7 @@ AC_DEFUN_ONCE([BASIC_SETUP_DEVKIT],
+       [UTIL_PREPEND_TO_PATH([EXTRA_PATH],$with_extra_path)]
+   )
+ 
+-  if test "x$OPENJDK_BUILD_OS" = "xmacosx"; then
++  if test "x$OPENJDK_TARGET_OS" = "xmacosx"; then
+     BASIC_SETUP_XCODE_SYSROOT
+   fi
+ 
+diff --git a/make/autoconf/flags-cflags.m4 b/make/autoconf/flags-cflags.m4
+index 423654cd5..1001e774b 100644
+--- a/make/autoconf/flags-cflags.m4
++++ b/make/autoconf/flags-cflags.m4
+@@ -47,6 +47,11 @@ AC_DEFUN([FLAGS_SETUP_SHARED_LIBS],
+       # Linking is different on aix
+       SHARED_LIBRARY_FLAGS="-shared -Wl,-bM:SRE -Wl,-bnoentry"
+ 
++    elif test "x$OPENJDK_TARGET_OS_ENV" = xlinux.emscripten; then
++      # Everything is linked statically into one wasm module; shared
++      # libraries are only intermediate relocatable objects.
++      SHARED_LIBRARY_FLAGS='-r'
++
+     else
+       # Default works for linux, might work on other platforms as well.
+       SHARED_LIBRARY_FLAGS='-shared'
+@@ -901,6 +906,11 @@ AC_DEFUN([FLAGS_SETUP_CFLAGS_CPU_DEP],
+ 
+   CFLAGS_JDK_COMMON_CONLY="$TOOLCHAIN_CFLAGS_JDK_CONLY  \
+       $WARNING_CFLAGS_JDK_CONLY ${$2EXTRA_CFLAGS}"
++  # The JDK's C code tests __linux__, which emcc does not predefine. It is
++  # not set for C++, where libc++ would switch to its (different) Linux ABI.
++  if test "x$OPENJDK_$1_OS_ENV" = xlinux.emscripten; then
++    CFLAGS_JDK_COMMON_CONLY="$CFLAGS_JDK_COMMON_CONLY -D__linux__=1"
++  fi
+   CFLAGS_JDK_COMMON_CXXONLY="$ALWAYS_DEFINES_JDK_CXXONLY \
+       $TOOLCHAIN_CFLAGS_JDK_CXXONLY \
+       ${$1_TOOLCHAIN_CFLAGS_JDK_CXXONLY} \
+diff --git a/make/autoconf/flags-ldflags.m4 b/make/autoconf/flags-ldflags.m4
+index ff1082873..a3bb5b2fd 100644
+--- a/make/autoconf/flags-ldflags.m4
++++ b/make/autoconf/flags-ldflags.m4
+@@ -73,7 +73,10 @@ AC_DEFUN([FLAGS_SETUP_LDFLAGS_HELPER],
+     LDFLAGS_LTO="-flto=auto -fuse-linker-plugin -fno-strict-aliasing $DEBUG_PREFIX_CFLAGS"
+     LDFLAGS_CXX_PARTIAL_LINKING="$MACHINE_FLAG -r"
+ 
+-    if test "x$OPENJDK_TARGET_OS" = xlinux; then
++    if test "x$OPENJDK_TARGET_OS_ENV" = xlinux.emscripten; then
++      # emcc always links with wasm-ld, which has no ELF symbol visibility options
++      BASIC_LDFLAGS=""
++    elif test "x$OPENJDK_TARGET_OS" = xlinux; then
+       # Clang needs the lld linker to work correctly
+       BASIC_LDFLAGS="-fuse-ld=lld -Wl,--exclude-libs,ALL"
+       if test "x$CXX_IS_USER_SUPPLIED" = xfalse && test "x$CC_IS_USER_SUPPLIED" = xfalse; then
+diff --git a/make/autoconf/libraries.m4 b/make/autoconf/libraries.m4
+index 5daacdc1c..cc5eb984e 100644
+--- a/make/autoconf/libraries.m4
++++ b/make/autoconf/libraries.m4
+@@ -74,8 +74,15 @@ AC_DEFUN_ONCE([LIB_DETERMINE_DEPENDENCIES],
+     NEEDS_LIB_FREETYPE=true
+   fi
+ 
++  # Emscripten has no desktop, sound or print system; java.desktop is not built.
++  if test "x$OPENJDK_TARGET_OS_ENV" = xlinux.emscripten; then
++    NEEDS_LIB_X11=false
++    NEEDS_LIB_FONTCONFIG=false
++    NEEDS_LIB_CUPS=false
++  fi
++
+   # Check if alsa is needed
+-  if test "x$OPENJDK_TARGET_OS" = xlinux; then
++  if test "x$OPENJDK_TARGET_OS" = xlinux && test "x$OPENJDK_TARGET_OS_ENV" != xlinux.emscripten; then
+     NEEDS_LIB_ALSA=true
+   else
+     NEEDS_LIB_ALSA=false
+@@ -97,7 +104,9 @@ AC_DEFUN([LIB_SETUP_JVM_LIBS],
+   # Atomic library
+   # 32-bit platforms needs fallback library for 8-byte atomic ops on Zero
+   if HOTSPOT_CHECK_JVM_VARIANT(zero); then
++    # wasm32 has native 8-byte atomics
+     if test "x$OPENJDK_$1_OS" = xlinux &&
++        test "x$OPENJDK_$1_OS_ENV" != xlinux.emscripten &&
+         test "x$OPENJDK_TARGET_CPU_BITS" = "x32"; then
+       BASIC_JVM_LIBS_$1="$BASIC_JVM_LIBS_$1 -latomic"
+     fi
+diff --git a/make/autoconf/platform.m4 b/make/autoconf/platform.m4
+index 90d5d7956..b48333a6e 100644
+--- a/make/autoconf/platform.m4
++++ b/make/autoconf/platform.m4
+@@ -30,6 +30,12 @@ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_CPU],
+ [
+   # First argument is the cpu name from the trip/quad
+   case "$1" in
++    wasm32)
++      VAR_CPU=wasm32
++      VAR_CPU_ARCH=wasm
++      VAR_CPU_BITS=32
++      VAR_CPU_ENDIAN=little
++      ;;
+     x86_64*x32)
+       VAR_CPU=x32
+       VAR_CPU_ARCH=x86
+@@ -198,6 +204,11 @@ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_CPU],
+ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_OS],
+ [
+   case "$1" in
++    *emscripten*)
++      VAR_OS=linux
++      VAR_OS_TYPE=unix
++      VAR_OS_ENV=linux.emscripten
++      ;;
+     *linux*)
+       VAR_OS=linux
+       VAR_OS_TYPE=unix
+@@ -238,7 +249,7 @@ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_OS],
+ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_LIBC],
+ [
+   case "$1" in
+-    *linux*-musl)
++    *linux*-musl | *emscripten*)
+       VAR_LIBC=musl
+       ;;
+     *linux*-gnu)
+diff --git a/make/common/JdkNativeCompilation.gmk b/make/common/JdkNativeCompilation.gmk
+index 29001e09b..cc9fdf056 100644
+--- a/make/common/JdkNativeCompilation.gmk
++++ b/make/common/JdkNativeCompilation.gmk
+@@ -47,6 +47,10 @@ else ifeq ($(call isCompiler, clang), true)
+   else ifeq ($(call isTargetOs, aix), true)
+     SetExecutableOrigin =
+     SetSharedLibraryOrigin =
++  else ifeq ($(OPENJDK_TARGET_OS_ENV), linux.emscripten)
++    # wasm has no runtime library search path
++    SetExecutableOrigin =
++    SetSharedLibraryOrigin =
+   else
+     ifeq ($(call isTargetOs, linux), true)
+       SetExecutableOrigin = \
+diff --git a/make/common/Modules.gmk b/make/common/Modules.gmk
+index 1ec7bef6f..553b1bc92 100644
+--- a/make/common/Modules.gmk
++++ b/make/common/Modules.gmk
+@@ -54,6 +54,14 @@ ifeq ($(INCLUDE_SA), false)
+   MODULES_FILTER += jdk.hotspot.agent
+ endif
+ 
++# Emscripten (wasm) has no desktop: drop java.desktop and everything needing it
++ifeq ($(OPENJDK_TARGET_OS_ENV), linux.emscripten)
++  MODULES_FILTER += java.desktop java.se jdk.accessibility jdk.editpad \
++      jdk.hotspot.agent jdk.jconsole jdk.jpackage jdk.unsupported.desktop
++  # No SCTP sockets either
++  MODULES_FILTER += jdk.sctp
++endif
++
+ # jpackage is only on windows, macosx, and linux
+ ifeq ($(call isTargetOs, windows macosx linux), false)
+   MODULES_FILTER += jdk.jpackage
+diff --git a/make/modules/java.base/Lib.gmk b/make/modules/java.base/Lib.gmk
+index 41da22f8c..cf48f8672 100644
+--- a/make/modules/java.base/Lib.gmk
++++ b/make/modules/java.base/Lib.gmk
+@@ -162,7 +162,8 @@ $(eval $(call SetupJdkLibrary, BUILD_LIBSYSLOOKUP, \
+     NAME := syslookup, \
+     EXTRA_HEADER_DIRS := java.base:libjava, \
+     LD_SET_ORIGIN := false, \
+-    LDFLAGS_linux := -Wl$(COMMA)--no-as-needed, \
++    LDFLAGS_linux := $(if $(filter linux.emscripten, $(OPENJDK_TARGET_OS_ENV)), , \
++        -Wl$(COMMA)--no-as-needed), \
+     LDFLAGS_aix := -brtl -bexpfull, \
+     LIBS_linux := $(LIBDL) $(LIBM), \
+     LIBS_aix := -ldecNumber $(LIBM), \

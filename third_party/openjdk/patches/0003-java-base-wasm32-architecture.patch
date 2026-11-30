@@ -1,0 +1,12 @@
+diff --git a/src/java.base/share/classes/jdk/internal/util/Architecture.java b/src/java.base/share/classes/jdk/internal/util/Architecture.java
+index 31f328c2e..14de31396 100644
+--- a/src/java.base/share/classes/jdk/internal/util/Architecture.java
++++ b/src/java.base/share/classes/jdk/internal/util/Architecture.java
+@@ -53,6 +53,7 @@ public enum Architecture {
+     RISCV64(64, ByteOrder.LITTLE_ENDIAN),
+     S390(64, ByteOrder.BIG_ENDIAN),
+     SPARCV9(64, ByteOrder.BIG_ENDIAN),
++    WASM32(32, ByteOrder.LITTLE_ENDIAN),
+     X86(32, ByteOrder.LITTLE_ENDIAN),
+     X64(64, ByteOrder.LITTLE_ENDIAN),  // Represents AMD64 and X86_64
+     ;

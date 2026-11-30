@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Build OpenJDK for wasm32-emscripten with OpenJDK's own configure + make.
+#
+# Every tool comes from the environment, so the same script serves Bazel
+# (which passes hermetic tools) and incremental development by hand.
+#
+#   JDKSRC    patched OpenJDK source tree
+#   BUILDDIR  output directory (reused across runs for incremental builds)
+#   BOOTJDK   host JDK of the same release, used to bootstrap
+#   HOSTBUILDDIR  output directory of the native host build of the same
+#             source; its JDK runs build tools such as jlink, which only
+#             links a java.base with an identical release string
+#   EMSDK_BIN emscripten bin repo root (contains bin/ and emscripten/)
+#   LIBFFI    wasm libffi prefix (include/, lib/libffi.a)
+#   BUILD_CC / BUILD_CXX  host C/C++ compilers for build tools
+#   EMSDK_PYTHON  python for emscripten and port/gen_dlfcn.py
+#   JVM_PORT_LDFLAGS  emscripten link settings for the java launcher
+#   PATH      must provide GNU make, autoconf, m4, node
+#
+# usage: build.sh [host|configure|make <targets...>|all]
+set -euo pipefail
+
+: "${JDKSRC:?}" "${BUILDDIR:?}" "${HOSTBUILDDIR:?}" "${BOOTJDK:?}" "${EMSDK_BIN:?}" "${LIBFFI:?}"
+: "${BUILD_CC:=cc}" "${BUILD_CXX:=c++}" "${JOBS:=$(getconf _NPROCESSORS_ONLN)}"
+EMBIN="$EMSDK_BIN/bin"
+PORT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PATH="$EMSDK_BIN/emscripten:$PATH"
+SYSROOT="${EM_CACHE:-$EMSDK_BIN/emscripten/cache}/sysroot"
+: "${EMSDK_PYTHON:?}"
+# Read by make/StaticLibs.gmk for the emscripten launcher link.
+export JVM_PORT_DIR="$PORT"
+export JVM_PORT_LDFLAGS="${JVM_PORT_LDFLAGS:--O2 -sPROXY_TO_PTHREAD -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=2MB -sPTHREAD_POOL_SIZE=4 -sEXPORTED_RUNTIME_METHODS=stringToNewUTF8}"
+
+# Shared by the host and wasm builds so their release strings match, and
+# reproducible: no user or checkout name, no wall-clock date.
+COMMON_FLAGS=(
+  --with-boot-jdk="$BOOTJDK"
+  --with-version-pre= --with-version-opt=
+  --with-source-date=version
+  --with-debug-level=release --with-native-debug-symbols=none
+  --disable-warnings-as-errors
+  --disable-precompiled-headers --disable-ccache
+)
+
+do_host() {
+  mkdir -p "$HOSTBUILDDIR"
+  cd "$HOSTBUILDDIR"
+  bash "$JDKSRC/configure" "${COMMON_FLAGS[@]}" \
+    CC="$BUILD_CC" CXX="$BUILD_CXX"
+  make JOBS="$JOBS" jdk-image
+}
+
+do_configure() {
+  mkdir -p "$BUILDDIR"
+  cd "$BUILDDIR"
+  bash "$JDKSRC/configure" "${COMMON_FLAGS[@]}" \
+    --with-build-jdk="$HOSTBUILDDIR/images/jdk" \
+    --openjdk-target=wasm32-unknown-emscripten \
+    --with-sysroot="$SYSROOT" \
+    --with-jvm-variants=zero \
+    --with-jvm-features=-jfr,-cds,-dtrace \
+    --with-toolchain-type=clang \
+    --enable-headless-only \
+    --with-freetype=bundled --with-zlib=bundled --with-libpng=bundled \
+    --with-libjpeg=bundled --with-giflib=bundled --with-lcms=bundled \
+    --with-harfbuzz=bundled \
+    --with-libffi="$LIBFFI" \
+    --with-extra-cflags="-pthread -isystem $PORT/include" \
+    --with-extra-cxxflags="-pthread -isystem $PORT/include" \
+    --with-extra-ldflags=-pthread \
+    CC=emcc CXX=em++ AR=emar \
+    NM="$EMBIN/llvm-nm" OBJCOPY="$EMBIN/llvm-objcopy" \
+    STRIP="$EMBIN/llvm-strip" READELF="$EMBIN/llvm-readobj" \
+    BUILD_CC="$BUILD_CC" BUILD_CXX="$BUILD_CXX"
+}
+
+do_make() {
+  cd "$BUILDDIR"
+  make JOBS="$JOBS" "$@"
+}
+
+case "${1:-all}" in
+  host) do_host ;;
+  configure) do_configure ;;
+  make) shift; do_make "$@" ;;
+  all) do_host && do_configure && do_make static-jdk-image ;;
+  *) echo "usage: $0 [host|configure|make <targets...>|all]" >&2; exit 2 ;;
+esac

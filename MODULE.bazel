@@ -1,0 +1,84 @@
+"""A JVM in the browser: OpenJDK built for WebAssembly with Emscripten."""
+
+module(name = "jvm_in_browser", version = "0.1.0")
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "emsdk", version = "7.0.1")
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+# Emscripten toolchain binaries (LLVM, binaryen, emscripten) for each host.
+emscripten_deps = use_extension("@emsdk//:emscripten_deps.bzl", "emscripten_deps")
+use_repo(
+    emscripten_deps,
+    "emscripten_bin_linux",
+    "emscripten_bin_linux_arm64",
+    "emscripten_bin_mac",
+    "emscripten_bin_mac_arm64",
+)
+
+# OpenJDK source: jdk27u at tag jdk-27.0.1.1-ga.
+OPENJDK_COMMIT = "2db5acca2bbaca477cf6723fae3791a1bdbe3d0b"
+
+http_archive(
+    name = "openjdk_src",
+    build_file = "//third_party/openjdk:openjdk_src.BUILD",
+    patch_args = ["-p1"],
+    patches = [
+        "//third_party/openjdk:patches/0001-build-wasm32-emscripten-target.patch",
+        "//third_party/openjdk:patches/0002-hotspot-zero-wasm32.patch",
+        "//third_party/openjdk:patches/0003-java-base-wasm32-architecture.patch",
+    ],
+    sha256 = "53eae070fbefbb649cce038eadb79f9a8e88750e3ba99cf2441413c44d33f67a",
+    strip_prefix = "jdk27u-" + OPENJDK_COMMIT,
+    urls = ["https://github.com/openjdk/jdk27u/archive/%s.tar.gz" % OPENJDK_COMMIT],
+)
+
+# Boot/build JDK: Temurin of exactly the same release, for the host.
+[http_archive(
+    name = "bootjdk_" + plat,
+    build_file_content = 'exports_files(glob(["**"]))\nfilegroup(name = "all", srcs = glob(["**"]), visibility = ["//visibility:public"])',
+    sha256 = sha,
+    strip_prefix = prefix,
+    urls = ["https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_" + asset + "_hotspot_27.0.1.1_4.tar.gz"],
+) for plat, asset, sha, prefix in [
+    ("macos_aarch64", "aarch64_mac", "bd5ff11de5e247372e8b27df700938bd02fe8fe81e24cd297e1daeb027d3151b", "jdk-27.0.1.1+4/Contents/Home"),
+    ("linux_x86_64", "x64_linux", "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107", "jdk-27.0.1.1+4"),
+    ("linux_aarch64", "aarch64_linux", "fc6986815165fc9506eb6a01ace00942f5c91c993102355ab01cea3e2de9736d", "jdk-27.0.1.1+4"),
+]]
+
+# Host build tools, built from source.
+[http_archive(
+    name = name,
+    build_file = "//third_party/autotools:%s.BUILD" % name,
+    sha256 = sha,
+    strip_prefix = prefix,
+    urls = [url],
+) for name, url, sha, prefix in [
+    ("gnumake", "https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz", "dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3", "make-4.4.1"),
+    ("gnum4", "https://ftp.gnu.org/gnu/m4/m4-1.4.20.tar.gz", "6ac4fc31ce440debe63987c2ebbf9d7b6634e67a7c3279257dc7361de8bdb3ef", "m4-1.4.20"),
+    ("autoconf", "https://ftp.gnu.org/gnu/autoconf/autoconf-2.72.tar.gz", "afb181a76e1ee72832f6581c0eddf8df032b83e2e0239ef79ebedc4467d92d6e", "autoconf-2.72"),
+]]
+
+# libffi, needed by the Zero interpreter; cross-compiled to wasm.
+http_archive(
+    name = "libffi_src",
+    build_file_content = 'filegroup(name = "all", srcs = glob(["**"]), visibility = ["//visibility:public"])',
+    sha256 = "a699fda2b090c4b46cb79cf60c4dacfce480eb05742c0de66acf3af174a47f92",
+    strip_prefix = "libffi-3.8.2",
+    urls = ["https://github.com/libffi/libffi/releases/download/v3.8.2/libffi-3.8.2.tar.gz"],
+)
+
+# Node.js and Python for running emcc and the wasm JVM, per host.
+bazel_dep(name = "rules_nodejs", version = "6.7.3")
+bazel_dep(name = "rules_python", version = "1.8.4")
+
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
+node.toolchain(name = "node24", node_version = "24.11.1")
+use_repo(node, "node24_darwin_arm64", "node24_darwin_amd64", "node24_linux_amd64", "node24_linux_arm64")
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.14", is_default = True)
+use_repo(python, "python_3_14")
