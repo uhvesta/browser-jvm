@@ -2,7 +2,7 @@
 # Build OpenJDK for wasm32-emscripten with OpenJDK's own configure + make.
 #
 # Every tool comes from the environment, so the same script serves Bazel
-# (which passes hermetic tools) and incremental development by hand.
+# (bazel/openjdk.sh passes the tools of its toolchains) and incremental development by hand.
 #
 #   JDKSRC    patched OpenJDK source tree
 #   BUILDDIR  output directory (reused across runs for incremental builds)
@@ -10,23 +10,28 @@
 #   HOSTBUILDDIR  output directory of the native host build of the same
 #             source; its JDK runs build tools such as jlink, which only
 #             links a java.base with an identical release string
+#   BUILD_JDK that host JDK, if not $HOSTBUILDDIR/images/jdk
 #   EMSDK_BIN emscripten bin repo root (contains bin/ and emscripten/)
 #   LIBFFI    wasm libffi prefix (include/, lib/libffi.a)
 #   BUILD_CC / BUILD_CXX  host C/C++ compilers for build tools
 #   EMSDK_PYTHON  python for emscripten and port/gen_dlfcn.py
 #   JVM_PORT_LDFLAGS  emscripten link settings for the java launcher
-#   PATH      must provide GNU make, autoconf, m4, node
+#   PATH      must provide GNU make, autoconf and m4
 #
 # usage: build.sh [host|configure|make <targets...>|all]
 set -euo pipefail
 
-: "${JDKSRC:?}" "${BUILDDIR:?}" "${HOSTBUILDDIR:?}" "${BOOTJDK:?}" "${EMSDK_BIN:?}" "${LIBFFI:?}"
+: "${JDKSRC:?}" "${BOOTJDK:?}"
+[[ "${1:-all}" == host || -n "${BUILD_JDK:-}" ]] || : "${HOSTBUILDDIR:?}"
+: "${BUILD_JDK:=${HOSTBUILDDIR:-}/images/jdk}"
 : "${BUILD_CC:=cc}" "${BUILD_CXX:=c++}" "${JOBS:=$(getconf _NPROCESSORS_ONLN)}"
-EMBIN="$EMSDK_BIN/bin"
 PORT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export PATH="$EMSDK_BIN/emscripten:$PATH"
-SYSROOT="${EM_CACHE:-$EMSDK_BIN/emscripten/cache}/sysroot"
-: "${EMSDK_PYTHON:?}"
+if [[ "${1:-all}" != host ]]; then
+  : "${BUILDDIR:?}" "${EMSDK_BIN:?}" "${LIBFFI:?}" "${EMSDK_PYTHON:?}"
+  EMBIN="$EMSDK_BIN/bin"
+  export PATH="$EMSDK_BIN/emscripten:$PATH"
+  SYSROOT="${EM_CACHE:-$EMSDK_BIN/emscripten/cache}/sysroot"
+fi
 # Read by make/StaticLibs.gmk for the emscripten launcher link.
 export JVM_PORT_DIR="$PORT"
 # One build serves the browser and Node: a factory (createJava) that makes a
@@ -44,9 +49,13 @@ COMMON_FLAGS=(
   --with-debug-level=release --with-native-debug-symbols=none
   --disable-warnings-as-errors
   --disable-precompiled-headers --disable-ccache
+  # The javac server logs into the source tree (make/server.log.N), which
+  # Bazel sees as a changed input on every build.
+  --disable-javac-server
 )
 
 do_host() {
+  : "${HOSTBUILDDIR:?}"
   mkdir -p "$HOSTBUILDDIR"
   cd "$HOSTBUILDDIR"
   bash "$JDKSRC/configure" "${COMMON_FLAGS[@]}" \
@@ -58,7 +67,7 @@ do_configure() {
   mkdir -p "$BUILDDIR"
   cd "$BUILDDIR"
   bash "$JDKSRC/configure" "${COMMON_FLAGS[@]}" \
-    --with-build-jdk="$HOSTBUILDDIR/images/jdk" \
+    --with-build-jdk="$BUILD_JDK" \
     --openjdk-target=wasm32-unknown-emscripten \
     --with-sysroot="$SYSROOT" \
     --with-jvm-variants=zero \

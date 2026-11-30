@@ -1,7 +1,8 @@
 name: Pages
 
-# Builds the wasm JDK and the site from source, then deploys to GitHub Pages.
-# A full build compiles OpenJDK twice (host and wasm), so allow it time.
+# Builds the wasm JDK and the site with Bazel, tests them, and deploys to
+# GitHub Pages. A cold build compiles OpenJDK twice; the disk cache makes
+# later runs redo only what changed.
 on:
   push:
     branches: [main]
@@ -21,29 +22,58 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      # The native host JDK's build needs these headers; the wasm JDK
-      # needs nothing from the system.
+      # The native host JDK's build needs clang and these headers; the wasm
+      # JDK needs nothing from the system.
       - name: Host packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential file zip unzip \
+            clang file zip unzip \
             libasound2-dev libcups2-dev libfontconfig1-dev \
             libx11-dev libxext-dev libxrender-dev libxrandr-dev libxtst-dev libxt-dev
 
-      - uses: actions/cache@v4
+      # Restored now and saved at the end even if a step failed, so a retry
+      # does not recompile what an earlier run already built.
+      - id: cache
+        uses: actions/cache/restore@v5
         with:
-          path: ~/.cache/bazel/_bazel_runner/cache/repos
-          key: bazel-repos-${{ hashFiles('MODULE.bazel') }}
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+          key: bazel-${{ hashFiles('MODULE.bazel', 'third_party/**', 'port/**', 'bazel/**') }}-${{ github.sha }}
+          restore-keys: |
+            bazel-${{ hashFiles('MODULE.bazel', 'third_party/**', 'port/**', 'bazel/**') }}-
+            bazel-
 
       - name: Build
-        run: scripts/build.sh all
+        run: >-
+          scripts/bazel build //:pages
+          --disk_cache=$HOME/.cache/bazel-disk
+          --repository_cache=$HOME/.cache/bazel-repo
 
-      - uses: actions/upload-pages-artifact@v3
+      - name: Test
+        run: >-
+          scripts/bazel test //tests/...
+          --disk_cache=$HOME/.cache/bazel-disk
+          --repository_cache=$HOME/.cache/bazel-repo
+
+      - if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
         with:
-          path: .build/site
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # Bazel's outputs are read-only symlinks; Pages wants plain files.
+      - name: Stage
+        run: cp -RL bazel-bin/pages _site
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
 
   deploy:
     needs: build

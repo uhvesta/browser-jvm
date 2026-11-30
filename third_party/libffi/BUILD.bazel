@@ -1,0 +1,31 @@
+load("@rules_foreign_cc//foreign_cc:defs.bzl", "configure_make")
+
+exports_files(["libffi_src.BUILD"])
+
+# libffi for wasm32-emscripten, through which the Zero interpreter calls
+# native code. Built with emsdk's toolchain: the target is built for
+# @emsdk//:platform_wasm (see openjdk_wasm_jdk's transition).
+configure_make(
+    name = "libffi",
+    configure_options = [
+        "--host=wasm32-unknown-emscripten",
+        "--enable-static",
+        "--disable-shared",
+        "--disable-dependency-tracking",
+        "--disable-builddir",
+        "--disable-multi-os-directory",
+        "--disable-raw-api",
+        "--disable-docs",
+    ],
+    copts = ["-O2", "-pthread"],
+    lib_source = "@libffi_src//:srcs",
+    out_static_libs = ["libffi.a"],
+    target_compatible_with = ["@platforms//cpu:wasm32"],
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "license",
+    actual = "@libffi_src//:LICENSE",
+    visibility = ["//visibility:public"],
+)

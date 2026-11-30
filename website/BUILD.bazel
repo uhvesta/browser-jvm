@@ -1,0 +1,34 @@
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//website:@docusaurus/core/package_json.bzl", docusaurus = "bin")
+
+exports_files(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"])
+
+npm_link_all_packages(name = "node_modules")
+
+# The documentation website, built by Docusaurus from this package and
+# //docs, with the packages pinned by pnpm-lock.yaml.
+docusaurus.docusaurus(
+    name = "website",
+    srcs = glob(
+        ["**"],
+        exclude = [
+            "BUILD.bazel",
+            "pnpm-lock.yaml",
+            "node_modules/**",
+            "build/**",
+            ".docusaurus/**",
+        ],
+    ) + [
+        ":node_modules",
+        "//docs",
+    ],
+    args = [
+        "build",
+        "--out-dir",
+        "build",
+    ],
+    chdir = package_name(),
+    env = {"DOCUSAURUS_TELEMETRY_DISABLED": "1"},
+    out_dirs = ["build"],
+    visibility = ["//visibility:public"],
+)

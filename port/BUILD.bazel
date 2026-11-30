@@ -1,0 +1,25 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_python//python:defs.bzl", "py_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["build.sh"])
+
+# What OpenJDK's build reads from the port: shims, headers, the dlfcn
+# table generator.
+filegroup(
+    name = "srcs",
+    srcs = glob(["include/**", "shim/**"]) + ["gen_dlfcn.py"],
+)
+
+py_binary(
+    name = "pack_jdk",
+    srcs = ["pack_jdk.py"],
+)
+
+# Runs the playground's JDK under Node: run-node.js <site dir> <tool> [args].
+js_library(
+    name = "run_node",
+    srcs = ["run-node.js"],
+    deps = ["//web:jvm_host"],
+)

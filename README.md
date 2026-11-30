@@ -1,76 +1,79 @@
 # browser-jvm
 
-The real OpenJDK, compiled to WebAssembly. No JVM written from scratch:
-OpenJDK's own HotSpot (the Zero interpreter), class library and `javac`,
-built with OpenJDK's own configure and make, targeting
-`wasm32-unknown-emscripten`.
+browser-jvm is the real OpenJDK 27 compiled to WebAssembly. It runs `java`, `javac`, `jar`, `javap`, `jdeps` and `jshell` in a browser tab or under Node, with no server.
 
-The aim is a static site where you can write Java and compile it with
-`javac`, or upload a jar and run it with any arguments, all client side.
+It is not a reimplementation in the style of CheerpJ, Doppio or TeaVM. The VM is HotSpot's Zero interpreter, the class library and tools are OpenJDK's, and the build is OpenJDK's own configure and make, targeting `wasm32-unknown-emscripten`. A few patches ([`third_party/openjdk/patches/`](third_party/openjdk/patches/)) teach OpenJDK the target, and C shims ([`port/shim/`](port/shim/)) supply the system calls Emscripten lacks.
 
-## Status
+Playground: https://uhvesta.github.io/browser-jvm/playground/
 
-- [x] OpenJDK 27.0.1.1 (jdk27u, `jdk-27.0.1.1-ga`) builds as a static
-      image: one `java.wasm` (about 5 MB) plus `lib/modules`.
-- [x] Under Node: `java -version`, `javac` compiling a program and `java`
-      running it, all on the wasm JVM.
-- [x] In the browser: the JDK in an in-memory filesystem, threads as Web
-      Workers (a service worker makes the page cross-origin isolated),
-      interactive standard input, `jshell`.
-- [x] Web UI: editor, jar upload, arguments, a terminal with a small shell;
-      the workspace is kept in IndexedDB.
-- [x] GitHub Pages deploy (`.github/workflows/pages.yml`).
-- [ ] The whole build as Bazel actions; Linux arm64 testing in Lima.
+Full documentation: https://uhvesta.github.io/browser-jvm/docs/
 
-## Using the site
+## Example
 
-Edit a `.java` file and press Run (Ctrl+Enter): it compiles with `javac`
-and runs with `java`, with the arguments from the box above the editor.
-Upload a jar and Run gives `java -jar app.jar <args>`. The terminal takes
-any command:
+A session in the playground's terminal. The workspace starts with a `Main.java` that prints a few system properties and reads a line from standard input:
 
-```sh
-javac -d . Main.java && java Main one 'two words'
-java -jar app.jar --help
-jar cfe app.jar Main *.class
-javap -c Main
-jshell
-ls; cat out.txt; rm -r build; echo hi > note.txt
+```console
+$ java -version
+openjdk version "27.0.1.1" 2026-11-17
+OpenJDK Runtime Environment (build 27.0.1.1)
+OpenJDK Zero VM (build 27.0.1.1, interpreted mode, static)
+$ javac -d . Main.java && java Main Ada
+Hello from OpenJDK Zero VM 27.0.1.1 on wasm32
+args: [Ada]
+primes: [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
+What's your name? Grace
+Hi, Grace!
+$ jshell
+|  Welcome to JShell -- Version 27.0.1.1
+|  For an introduction type: /help intro
+
+jshell> System.getProperty("os.arch")
+$1 ==> "wasm32"
 ```
 
-Ctrl+C stops the running JVM, Ctrl+D ends its input. Each command runs
-in a fresh wasm instance with the workspace mounted at `/work`.
+Each command runs in a fresh JVM. Ctrl+C stops it and Ctrl+D ends its input.
 
-## How it works
+## Build
 
-| Piece | What it does |
-| --- | --- |
-| `third_party/openjdk/patches/` | Changes to OpenJDK, kept minimal: build support for the target, Zero on 32-bit wasm, the `WASM32` architecture. |
-| `port/build.sh` | Runs configure and make twice: a native host JDK from the same source (jlink requires a matching release), then the wasm JDK. |
-| `port/gen_dlfcn.py` | wasm has no dynamic symbol table. This generates `dlopen`/`dlsym` over every JNI and JVM entry point in the static libraries, so the JDK's lookups by name work. |
-| `port/shim/` | Linux calls Emscripten lacks (`sysinfo`, affinity, `sendfile`, ...), plus `mmap` that supports HotSpot's reserve and commit. |
-| `port/shim/stdin.c` | Standard input pushed in by the page, so a thread waiting to read doesn't hold up the others. |
-| `port/include/` | Headers for those calls. |
-| `scripts/build-site.sh` | jlinks the browser's module set and packs it with `java.wasm` and `web/` into the site. |
-| `web/` | The site: page, host worker (`runner.js`), service worker, and `jvm-host.js`, which runs the JVM in a browser or Node. |
-| `port/run-node.js` | Runs the built site's JDK under Node with a host directory mounted: `node port/run-node.js .build/site javac Hello.java`. |
-
-Emscripten supplies pthreads (Web Workers), the filesystem and musl libc.
-
-## Building
-
-The toolchains are pinned in `MODULE.bazel` and fetched by Bazel: emsdk,
-Node, Python, the boot JDK, and the sources of OpenJDK (patched), GNU make,
-m4, autoconf and libffi. One script builds everything into `.build/`:
-
-```sh
-scripts/build.sh            # tools, host JDK, wasm JDK, site
-scripts/build.sh site       # just reassemble the site after editing web/
+```bash
+scripts/bazel build //:pages     # host JDK, wasm JDK, playground, docs
+scripts/bazel test //tests/...   # javac and java on the wasm JDK, under Node
+scripts/bazel run //:serve       # http://localhost:8000/browser-jvm/
 ```
 
-It needs a host C/C++ compiler, and on Linux the headers listed in the
-Pages workflow. Hosts: Apple-silicon macOS, Linux arm64 and x86_64. The
-first build takes a while (OpenJDK twice); later ones are incremental.
+Bazel fetches every pinned toolchain and source listed in `MODULE.bazel`, and each tool comes through a toolchain. The host needs clang and Perl. The build runs on Apple-silicon macOS and on arm64 or x86_64 Linux. The first build compiles OpenJDK twice. See [docs/building.md](docs/building.md).
 
-To try the site locally, serve `.build/site` over HTTP, for example
-`python3 -m http.server -d .build/site`, and open it in a browser.
+## Usage
+
+In the playground, press **Run** (Ctrl+Enter) to compile the open file with `javac` and run it with `java`, or to run an uploaded jar with `java -jar`. The terminal accepts any command line:
+
+| Command | Meaning |
+| :--- | :--- |
+| `java`, `javac`, `jar`, `javap`, `jdeps`, `jshell` | JDK tools, each run on the wasm JVM. |
+| `ls`, `cat`, `rm`, `mv`, `cp`, `echo`, `clear`, `help` | Workspace file commands. |
+| `&&`, `\|\|`, `;`, `>`, `>>`, `*` | Chaining, redirection and globbing. |
+
+The workspace persists in IndexedDB.
+
+Under Node, `port/run-node.js` runs the built JDK with the current directory mounted:
+
+```bash
+node port/run-node.js bazel-bin/site javac Hello.java
+node port/run-node.js bazel-bin/site java Hello
+```
+
+## Learn more
+
+- [Introduction](docs/intro.md)
+- [Using the playground](docs/playground.md)
+- [Running jars](docs/running-jars.md)
+- [Running under Node](docs/node.md)
+- [Limitations](docs/limitations.md)
+- [How it works](docs/architecture.md)
+- [Building](docs/building.md)
+
+## License
+
+GPLv2 with the Classpath Exception, the same terms as OpenJDK: this repository patches OpenJDK, and the `java.wasm` it builds links the shims into HotSpot. [LICENSE](LICENSE) is OpenJDK's license file, copied verbatim.
+
+The site ships the license notices of everything in `java.wasm` (OpenJDK's per-module notices, Emscripten, musl and libffi) under `/playground/legal/`.

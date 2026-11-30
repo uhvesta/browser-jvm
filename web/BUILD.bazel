@@ -1,0 +1,18 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+
+package(default_visibility = ["//visibility:public"])
+
+# The playground's page, scripts and service worker. index.html carries
+# @BUILD@, which //:site_index replaces.
+exports_files(glob(["*"]))
+
+filegroup(
+    name = "static",
+    srcs = glob(["*"], exclude = ["BUILD.bazel", "index.html"]),
+)
+
+# Loads and runs the wasm JDK; shared by the page and port/run-node.js.
+js_library(
+    name = "jvm_host",
+    srcs = ["jvm-host.js"],
+)

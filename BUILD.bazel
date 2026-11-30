@@ -1,0 +1,207 @@
+# The whole build, from pinned sources to the website:
+#
+#   bazel build //:pages    the website, with the playground at /playground/
+#   bazel build //:site     the playground alone
+#   bazel test //tests/...  javac and java on the wasm JDK, under Node
+#   bazel run //:serve      the website at http://localhost:8000/browser-jvm/
+
+load("@bazel_lib//lib:copy_file.bzl", "copy_file")
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_python//python:defs.bzl", "py_binary")
+load("//bazel:openjdk.bzl", "emscripten_notices", "jlink_image", "openjdk_host_jdk", "openjdk_wasm_jdk")
+
+exports_files(["LICENSE"])
+
+# A native JDK of the same source. The wasm build runs its tools, and its
+# jlink links the wasm JDK's modules, which must be of the same release.
+openjdk_host_jdk(name = "host_jdk")
+
+# OpenJDK for wasm32-emscripten: java.js, java.wasm and the jmods.
+openjdk_wasm_jdk(
+    name = "wasm_jdk",
+    host_jdk = ":host_jdk",
+    libffi = "//third_party/libffi",
+)
+
+# The JDK the playground runs: what a typical program or jar uses, plus the
+# tools the site offers (javac, jar, javap, jdeps, jshell). java.desktop is
+# not built (no AWT or Swing), nor anything that needs it.
+jlink_image(
+    name = "jdk_image",
+    jdk = ":wasm_jdk",
+    jlink = ":host_jdk",
+    modules = [
+        "java.base",
+        "java.compiler",
+        "java.instrument",
+        "java.logging",
+        "java.management",
+        "java.naming",
+        "java.net.http",
+        "java.prefs",
+        "java.scripting",
+        "java.sql",
+        "java.sql.rowset",
+        "java.transaction.xa",
+        "java.xml",
+        "java.xml.crypto",
+        "jdk.charsets",
+        "jdk.compiler",
+        "jdk.crypto.ec",
+        "jdk.httpserver",
+        "jdk.jartool",
+        "jdk.jdeps",
+        "jdk.jshell",
+        "jdk.localedata",
+        "jdk.net",
+        "jdk.unsupported",
+        "jdk.zipfs",
+    ],
+    options = [
+        "--strip-debug",
+        "--no-man-pages",
+        "--no-header-files",
+        "--include-locales=en",
+    ],
+)
+
+# The image's run-time files in one bundle, which the page maps onto its
+# in-memory filesystem.
+run_binary(
+    name = "jdk_bundle",
+    srcs = [":jdk_image"],
+    outs = ["jdk.bundle.gz"],
+    args = [
+        "$(execpath :jdk_image)",
+        "$(execpath jdk.bundle.gz)",
+    ],
+    tool = "//port:pack_jdk",
+)
+
+# java.wasm is OpenJDK (GPLv2, most of the class library with the Classpath
+# Exception) linked with emscripten's runtime, musl and libffi.
+emscripten_notices(
+    name = "emscripten_legal",
+    notices = {
+        "emscripten/LICENSE": "/emscripten/LICENSE",
+        "musl/COPYRIGHT": "/system/lib/libc/musl/COPYRIGHT",
+    },
+)
+
+copy_file(
+    name = "libffi_legal",
+    src = "//third_party/libffi:license",
+    out = "libffi_legal/libffi/LICENSE",
+)
+
+copy_file(
+    name = "license_legal",
+    src = "LICENSE",
+    out = "license_legal/LICENSE",
+)
+
+run_binary(
+    name = "site_index",
+    srcs = [
+        ":jdk_bundle",
+        "//web:index.html",
+        "//web:jvm-host.js",
+        "//web:runner.js",
+        ":wasm_binary",
+        ":wasm_launcher",
+    ],
+    outs = ["site_index/index.html"],
+    args = [
+        "$(execpath //web:index.html)",
+        "$(execpath site_index/index.html)",
+        "$(execpath :wasm_launcher)",
+        "$(execpath :wasm_binary)",
+        "$(execpath :jdk_bundle)",
+        "$(execpath //web:runner.js)",
+        "$(execpath //web:jvm-host.js)",
+    ],
+    tool = "//bazel:stamp_build",
+)
+
+filegroup(
+    name = "wasm_launcher",
+    srcs = [":wasm_jdk"],
+    output_group = "launcher",
+)
+
+filegroup(
+    name = "wasm_binary",
+    srcs = [":wasm_jdk"],
+    output_group = "wasm",
+)
+
+# GitHub Pages: serve files as they are, without Jekyll.
+write_file(
+    name = "nojekyll",
+    out = "nojekyll/.nojekyll",
+    content = [],
+)
+
+# The playground.
+copy_to_directory(
+    name = "site",
+    visibility = ["//tests:__pkg__"],
+    srcs = [
+        ":emscripten_legal",
+        ":jdk_bundle",
+        ":jdk_image",
+        ":libffi_legal",
+        ":license_legal",
+        ":nojekyll",
+        ":site_index",
+        ":wasm_binary",
+        ":wasm_launcher",
+        "//web:static",
+    ],
+    # Matched before replace_prefixes: of the image, only its notices.
+    include_srcs_patterns = [
+        "jdk.bundle.gz",
+        "*_legal/**",
+        "jdk_image/legal/**",
+        "nojekyll/.nojekyll",
+        "site_index/index.html",
+        "wasm_jdk/java.*",
+        "web/*",
+    ],
+    replace_prefixes = {
+        "emscripten_legal/": "legal/",
+        "jdk_image/legal/": "legal/openjdk/",
+        "libffi_legal/": "legal/",
+        "license_legal/": "legal/",
+        "nojekyll/": "",
+        "site_index/": "",
+        "wasm_jdk/": "",
+        "web/": "",
+    },
+)
+
+# What GitHub Pages serves: the website, with the playground at /playground/.
+copy_to_directory(
+    name = "pages",
+    srcs = [
+        ":nojekyll",
+        ":site",
+        "//website",
+    ],
+    replace_prefixes = {
+        "nojekyll/": "",
+        "site/": "playground/",
+        "website/build/": "",
+    },
+)
+
+# The website, as GitHub Pages serves it, at http://localhost:8000/browser-jvm/.
+py_binary(
+    name = "serve",
+    srcs = ["//bazel:serve.py"],
+    args = ["$(rootpath :pages)"],
+    data = [":pages"],
+    main = "//bazel:serve.py",
+)

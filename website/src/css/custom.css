@@ -1,0 +1,47 @@
+/* Colors shared with the playground. */
+:root {
+  --ifm-color-primary: #b4461f;
+  --ifm-color-primary-dark: #a23f1c;
+  --ifm-color-primary-darker: #993b1a;
+  --ifm-color-primary-darkest: #7e3116;
+  --ifm-color-primary-light: #c64d22;
+  --ifm-color-primary-lighter: #cf5124;
+  --ifm-color-primary-lightest: #db6a40;
+  --ifm-code-font-size: 92%;
+  --ifm-font-family-monospace: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+[data-theme="dark"] {
+  --ifm-color-primary: #e0703f;
+  --ifm-color-primary-dark: #dc5f28;
+  --ifm-color-primary-darker: #d35823;
+  --ifm-color-primary-darkest: #ae491d;
+  --ifm-color-primary-light: #e48156;
+  --ifm-color-primary-lighter: #e68962;
+  --ifm-color-primary-lightest: #eca385;
+  --ifm-background-color: #161514;
+  --ifm-navbar-background-color: #1f1e1c;
+}
+
+.hero--jvm { padding: 5rem 0 4rem; text-align: center; }
+.hero--jvm h1 { font-size: 3rem; letter-spacing: -0.02em; }
+.hero--jvm p { font-size: 1.25rem; max-width: 42rem; margin: 0 auto 2rem; color: var(--ifm-color-emphasis-700); }
+.hero__buttons { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+.terminal {
+  max-width: 44rem;
+  margin: 3rem auto 0;
+  text-align: left;
+  border-radius: 10px;
+  background: #1d1c1a;
+  color: #e9e6df;
+  padding: 1rem 1.25rem;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.9rem;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.18);
+}
+.terminal .cmd { color: #9fd0a8; }
+.terminal .muted { color: #a19b90; }
+.features { padding: 3rem 0 4rem; }
+.features h3 { margin-bottom: 0.4rem; }

@@ -1,0 +1,52 @@
+# The boot JDK, as a toolchain: the Temurin build for the host the build runs on.
+
+toolchain_type(
+    name = "boot_jdk",
+    visibility = ["//visibility:public"],
+)
+
+[toolchain(
+    name = "boot_jdk_" + plat,
+    exec_compatible_with = [
+        "@platforms//os:" + os,
+        "@platforms//cpu:" + cpu,
+    ],
+    toolchain = "@bootjdk_%s//:jdk" % plat,
+    toolchain_type = ":boot_jdk",
+) for plat, os, cpu in [
+    ("macos_aarch64", "macos", "aarch64"),
+    ("linux_aarch64", "linux", "aarch64"),
+    ("linux_x86_64", "linux", "x86_64"),
+]]
+
+# Every file of emscripten for the host the build runs on: emsdk's C/C++
+# toolchain declares only what Bazel's own compile and link actions use, and
+# OpenJDK's build also runs emar and the llvm binutils. Depended on with
+# cfg = "exec", so the select is on the execution platform.
+config_setting(
+    name = "macos_aarch64",
+    constraint_values = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+)
+
+config_setting(
+    name = "linux_aarch64",
+    constraint_values = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+)
+
+config_setting(
+    name = "linux_x86_64",
+    constraint_values = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
+
+alias(
+    name = "emscripten",
+    actual = select(
+        {
+            ":macos_aarch64": "@emscripten_bin_mac_arm64//:all",
+            ":linux_aarch64": "@emscripten_bin_linux_arm64//:all",
+            ":linux_x86_64": "@emscripten_bin_linux//:all",
+        },
+        no_match_error = "Supported hosts: macOS on Apple silicon, Linux on arm64 or x86_64.",
+    ),
+    visibility = ["//visibility:public"],
+)

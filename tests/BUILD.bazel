@@ -1,0 +1,19 @@
+load("@aspect_rules_js//js:defs.bzl", "js_test")
+
+# javac compiles Hello.java and java runs it, on the playground's JDK under
+# Node.
+js_test(
+    name = "smoke_test",
+    size = "large",
+    args = [
+        "$(rootpath //port:run_node)",
+        "$(rootpath //:site)",
+        "$(rootpath Hello.java)",
+    ],
+    data = [
+        "Hello.java",
+        "//:site",
+        "//port:run_node",
+    ],
+    entry_point = "smoke_test.js",
+)

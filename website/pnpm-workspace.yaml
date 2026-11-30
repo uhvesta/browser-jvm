@@ -1,0 +1,2 @@
+# No package needs its install scripts run: none builds native code.
+allowBuilds: {}

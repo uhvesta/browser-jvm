@@ -1,0 +1,14 @@
+load("@rules_foreign_cc//foreign_cc:defs.bzl", "configure_make")
+
+exports_files(["autoconf_src.BUILD"])
+
+# GNU autoconf for the host. OpenJDK's configure runs it to generate its
+# configure script. Its installed scripts name their install prefix, so the
+# OpenJDK action relocates a copy (bazel/openjdk.sh).
+configure_make(
+    name = "autoconf",
+    lib_source = "@autoconf_src//:srcs",
+    out_binaries = ["autoconf", "autoheader", "autom4te", "autoreconf", "autoscan", "autoupdate", "ifnames"],
+    out_data_dirs = ["share"],
+    visibility = ["//visibility:public"],
+)
