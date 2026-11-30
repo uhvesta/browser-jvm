@@ -58,7 +58,7 @@ do_host() {
   : "${HOSTBUILDDIR:?}"
   mkdir -p "$HOSTBUILDDIR"
   cd "$HOSTBUILDDIR"
-  bash "$JDKSRC/configure" "${COMMON_FLAGS[@]}" \
+  bash "$JDKSRC/configure" "${COMMON_FLAGS[@]}" --with-toolchain-type=clang \
     CC="$BUILD_CC" CXX="$BUILD_CXX"
   make JOBS="$JOBS" jdk-image
 }
