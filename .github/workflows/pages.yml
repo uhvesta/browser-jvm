@@ -1,0 +1,56 @@
+name: Pages
+
+# Builds the wasm JDK and the site from source, then deploys to GitHub Pages.
+# A full build compiles OpenJDK twice (host and wasm), so allow it time.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      # The native host JDK's build needs these headers; the wasm JDK
+      # needs nothing from the system.
+      - name: Host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential file zip unzip \
+            libasound2-dev libcups2-dev libfontconfig1-dev \
+            libx11-dev libxext-dev libxrender-dev libxrandr-dev libxtst-dev libxt-dev
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel/_bazel_runner/cache/repos
+          key: bazel-repos-${{ hashFiles('MODULE.bazel') }}
+
+      - name: Build
+        run: scripts/build.sh all
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .build/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

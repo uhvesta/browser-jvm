@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="build" content="@BUILD@">
+<title>browser-jvm: OpenJDK in your browser</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>browser-jvm</h1>
+  <p class="tagline">OpenJDK 27, compiled to WebAssembly, running in this tab: <code>javac</code>, <code>java</code>, <code>jar</code>, <code>jshell</code>. Nothing runs on a server.</p>
+  <div id="status" role="status"><span id="status-text">Starting</span><progress id="progress" hidden></progress></div>
+</header>
+
+<main>
+  <aside id="files-pane" aria-label="Files">
+    <div class="pane-head">
+      <h2>Files</h2>
+      <div class="actions">
+        <button id="new-file" title="New file">New</button>
+        <label class="button" title="Upload files (jars, sources, data)">Upload<input id="upload" type="file" multiple hidden></label>
+      </div>
+    </div>
+    <ul id="files"></ul>
+    <button id="reset" class="quiet" title="Replace the workspace with the example">Reset workspace</button>
+  </aside>
+
+  <section id="editor-pane" aria-label="Editor">
+    <div class="pane-head toolbar">
+      <span id="file-name">No file</span>
+      <input id="args" type="text" placeholder="program arguments" spellcheck="false" aria-label="Program arguments">
+      <button id="run" class="primary" disabled title="Compile and run (Ctrl+Enter)"><span class="spinner" aria-hidden="true"></span><span id="run-label">Run</span></button>
+      <button id="stop" disabled title="Stop the JVM (Ctrl+C in the terminal)">Stop</button>
+    </div>
+    <div id="busy" hidden></div>
+    <div id="code">
+      <pre id="highlight" aria-hidden="true"><code></code></pre>
+      <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Source"></textarea>
+    </div>
+    <div id="binary" hidden></div>
+  </section>
+
+  <section id="terminal-pane" aria-label="Terminal">
+    <div class="pane-head">
+      <h2>Terminal</h2>
+      <button id="clear" class="quiet">Clear</button>
+    </div>
+    <pre id="output" aria-live="polite"></pre>
+    <form id="prompt-line">
+      <span id="prompt">$</span>
+      <input id="input" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Command or program input" placeholder="javac Main.java &amp;&amp; java Main">
+    </form>
+  </section>
+</main>
+
+<footer>
+  The real OpenJDK (HotSpot's Zero interpreter, the class library and the tools), built for <code>wasm32-emscripten</code> with a few patches.
+  <a href="https://github.com/uhvesta/browser-jvm">Source</a>
+</footer>
+<script src="highlight.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -3,3 +3,4 @@
 /site/
 /web/dist/
 MODULE.bazel.lock
+/.build/

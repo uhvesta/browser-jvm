@@ -29,7 +29,11 @@ SYSROOT="${EM_CACHE:-$EMSDK_BIN/emscripten/cache}/sysroot"
 : "${EMSDK_PYTHON:?}"
 # Read by make/StaticLibs.gmk for the emscripten launcher link.
 export JVM_PORT_DIR="$PORT"
-export JVM_PORT_LDFLAGS="${JVM_PORT_LDFLAGS:--O2 -sPROXY_TO_PTHREAD -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=2MB -sPTHREAD_POOL_SIZE=4 -sEXPORTED_RUNTIME_METHODS=stringToNewUTF8}"
+# One build serves the browser and Node: a factory (createJava) that makes a
+# fresh instance per run, with an in-memory filesystem the host fills in.
+# main() runs on a pthread so the JS thread stays free to start workers.
+# NODEFS is linked for port/run-node.js, which mounts host directories.
+export JVM_PORT_LDFLAGS="${JVM_PORT_LDFLAGS:--O2 -sPROXY_TO_PTHREAD -sEXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_NAME=createJava -sENVIRONMENT=web,worker,node -sFORCE_FILESYSTEM=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=256MB -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=2MB -sPTHREAD_POOL_SIZE=8 -sEXPORTED_RUNTIME_METHODS=FS,ENV,NODEFS,wasmMemory,stringToNewUTF8 -lnodefs.js}"
 
 # Shared by the host and wasm builds so their release strings match, and
 # reproducible: no user or checkout name, no wall-clock date.
